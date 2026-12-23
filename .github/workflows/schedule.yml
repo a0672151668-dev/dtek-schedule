@@ -66,9 +66,10 @@ jobs:
           TARGET: ${{ matrix.target }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          REGION: ${{ secrets.REGION }}
-          GROUP: ${{ secrets.GROUP }}
+          REGION: ${{ vars.REGION || secrets.REGION }}
+          GROUP: ${{ vars.GROUP || secrets.GROUP }}
           TELEGRAM_PIN_MESSAGE: ${{ vars.TELEGRAM_PIN_MESSAGE }}
+          TELEGRAM_ENABLED: ${{ vars.TELEGRAM_ENABLED }}
         run: node ./src/schedule.js
 
       - name: Commit updated artifacts

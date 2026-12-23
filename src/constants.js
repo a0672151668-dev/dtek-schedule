@@ -7,8 +7,9 @@ export const shutdownsPages = {
   o: "https://www.dtek-oem.com.ua/ua/shutdowns",
   d: "https://www.dtek-dem.com.ua/ua/shutdowns",
 }
+export const REGION = String(process.env.REGION ?? "kr").toLocaleLowerCase()
 export const SHUTDOWNS_PAGE =
-  shutdownsPages[String(process.env.REGION).toLocaleLowerCase()] ??
+  shutdownsPages[REGION] ??
   shutdownsPages["kr"]
 export const SHUTDOWNS_DATA_MATCHER = /fact\s*=\s*(\{.*\})/s
 
@@ -37,6 +38,9 @@ export const hours = Array.from({ length: 24 }).map((_, i) => i)
 export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN
 export const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID
 export const TELEGRAM_PIN_MESSAGE = process.env.TELEGRAM_PIN_MESSAGE !== "false"
+// This fork publishes schedule.json for the Victron GX flow by default.
+// Telegram schedule notifications can be enabled explicitly if desired.
+export const TELEGRAM_ENABLED = process.env.TELEGRAM_ENABLED === "true"
 
 const ARTIFACTS_DIR = path.resolve("artifacts", process.env.TARGET ?? "")
 
@@ -46,6 +50,7 @@ export const PINNED_MESSAGE_FILE = path.join(
   ARTIFACTS_DIR,
   "pinned-message.json",
 )
+export const SCHEDULE_FILE = path.join(ARTIFACTS_DIR, "schedule.json")
 
 export const SERVICE_MESSAGES_LOOKUP_COUNT = 10
 

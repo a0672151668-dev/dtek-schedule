@@ -29,9 +29,12 @@ import {
   TELEGRAM_PIN_MESSAGE,
   RETRIES_TIMEOUT,
   RETRIES_MAX_COUNT,
+  REGION,
   SERVICE_MESSAGES_LOOKUP_COUNT,
+  SCHEDULE_FILE,
+  TELEGRAM_ENABLED,
 } from "./constants.js"
-import { equals, strike, subtract } from "./utils.js"
+import { equals, saveJson, strike, subtract } from "./utils.js"
 
 async function loadShutdownsData({ attempt = 0 } = {}) {
   console.log("🌀 Loading shutdowns data...")
@@ -140,6 +143,36 @@ function generateSchedule({ today, data: days = {} }) {
         ]?.[GROUP],
     }),
   ].filter(Boolean)
+}
+
+function saveScheduleFeed({ schedule, updatedAt }) {
+  const kyivToday = new Date().toLocaleDateString("en-CA", {
+    timeZone: "Europe/Kyiv",
+  })
+  const [year, month, day] = kyivToday.split("-").map(Number)
+  const kyivTomorrow = new Date(Date.UTC(year, month - 1, day + 1))
+    .toISOString()
+    .slice(0, 10)
+  const feed = {
+    source: "DTEK KREM",
+    region: REGION,
+    group: GROUP,
+    updatedAt: updatedAt ?? null,
+    fetchedAt: getCurrentTime(),
+    fetchedAtIso: new Date().toISOString(),
+    available: schedule.length > 0,
+    schedule: schedule.map(({ day, intervals }) => ({
+      day,
+      date: day === Day.TOMORROW ? kyivTomorrow : kyivToday,
+      // The consumer only needs planned outage intervals.
+      intervals: intervals
+        .filter(({ power }) => !power)
+        .map(({ begin, end }) => ({ begin, end })),
+    })),
+  }
+
+  saveJson(SCHEDULE_FILE, feed)
+  console.log(`🟢 Schedule feed saved to ${SCHEDULE_FILE}.`)
 }
 
 function generateDayScheduleText({ day, intervals, previousIntervals = [] }) {
@@ -301,16 +334,17 @@ async function deleteServiceMessages() {
 async function run() {
   const data = await loadShutdownsData()
   const schedule = generateSchedule(data)
+  saveScheduleFeed({ schedule, updatedAt: data.update })
 
+  if (!TELEGRAM_ENABLED) {
+    console.log("ℹ️ Telegram schedule messages are disabled.")
+    return
+  }
   if (!schedule.length) {
     console.log("🔋 No schedule.")
     return
   }
-
-  await sendNotification({
-    schedule,
-    updatedAt: data.update,
-  })
+  await sendNotification({ schedule, updatedAt: data.update })
 }
 
 run().catch((error) => {

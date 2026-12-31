@@ -12,6 +12,10 @@ export const SHUTDOWNS_PAGE =
   shutdownsPages[REGION] ??
   shutdownsPages["kr"]
 export const SHUTDOWNS_DATA_MATCHER = /fact\s*=\s*(\{.*\})/s
+// Backup copy of the public DTEK KREM data, used when the DTEK page is
+// temporarily unavailable or returns an anti-bot/maintenance page.
+export const SHUTDOWNS_BACKUP_URL =
+  "https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json"
 
 const GROUP_PREFIX = "GPV"
 export const GROUP = `${GROUP_PREFIX}${process.env.GROUP}`

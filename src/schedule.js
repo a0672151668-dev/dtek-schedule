@@ -23,6 +23,7 @@ import {
   hours,
   PowerState,
   SHUTDOWNS_DATA_MATCHER,
+  SHUTDOWNS_BACKUP_URL,
   SHUTDOWNS_PAGE,
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID,
@@ -51,27 +52,78 @@ async function loadShutdownsData({ attempt = 0 } = {}) {
     const match = html.match(SHUTDOWNS_DATA_MATCHER)
 
     if (!match) {
-      throw new Error("not found")
+      const title = await browserPage.title().catch(() => "unknown")
+      throw new Error(
+        `DTEK schedule data not found (page title: ${title}, URL: ${browserPage.url()})`
+      )
     }
 
     const data = JSON.parse(match[1])
+    const pageText = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").toLocaleLowerCase("uk")
+    const emergencyText =
+      /екстрен[а-яіїєґ]*\s+відключен[а-яіїєґ]*/u.test(pageText) &&
+      /графік[а-яіїєґ]*[^.!?]{0,100}не ді(?:є|ють)/u.test(pageText)
     console.log("✅ Loading shutdowns data finished.")
-    return data
+    return {
+      ...data,
+      emergency: emergencyText,
+      attention: emergencyText ? "Екстрені відключення. Плановий графік не діє." : null,
+      source: "DTEK KREM",
+      sourceUpdatedAt: data.update ?? null,
+    }
   } catch (error) {
     console.error(`❌ Loading shutdowns data failed: ${error.message}.`)
   } finally {
     await browser.close()
   }
 
-  if (attempt < RETRIES_MAX_COUNT) {
+  if (attempt < 1) {
     console.log("🌀 Try loading shutdowns data again...")
-    await wait(RETRIES_TIMEOUT)
+    await wait(Math.min(RETRIES_TIMEOUT, 2000))
     return await loadShutdownsData({ attempt: attempt + 1 })
   }
 
-  throw Error(
-    `❌ Loading shutdowns data failed after ${RETRIES_MAX_COUNT} retries.`
-  )
+  console.warn("🟡 DTEK page did not provide schedule data; trying backup feed.")
+  return await loadBackupShutdownsData()
+}
+
+async function loadBackupShutdownsData() {
+  const response = await fetch(SHUTDOWNS_BACKUP_URL, {
+    signal: AbortSignal.timeout(15000),
+    headers: { "cache-control": "no-cache" },
+  })
+  if (!response.ok) {
+    throw Error(`Backup schedule feed returned HTTP ${response.status}`)
+  }
+
+  const backup = await response.json()
+  if (backup.lastUpdateStatus?.ok !== true) {
+    throw Error("Backup schedule feed reports an unsuccessful source update")
+  }
+  if (!backup.fact?.data || !Number.isFinite(Number(backup.fact.today))) {
+    throw Error("Backup schedule feed has no usable schedule data")
+  }
+
+  console.log(`✅ Backup feed loaded; last updated ${backup.lastUpdated ?? "unknown"}.`)
+  const backupUpdatedAt = backup.lastUpdated
+    ? new Date(backup.lastUpdated).toLocaleString("uk-UA", {
+        timeZone: "Europe/Kyiv",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null
+  return {
+    today: Number(backup.fact.today),
+    data: backup.fact.data,
+    update: backup.fact.update ?? backupUpdatedAt,
+    emergency: backup.meta?.emergency === true,
+    attention: backup.attention?.text ?? null,
+    source: "DTEK KREM · резервне дзеркало outage-data-ua",
+    sourceUpdatedAt: backup.lastUpdated ?? backup.lastUpdateStatus?.at ?? null,
+  }
 }
 
 function generateDaySchedule({ day, states }) {
@@ -145,7 +197,14 @@ function generateSchedule({ today, data: days = {} }) {
   ].filter(Boolean)
 }
 
-function saveScheduleFeed({ schedule, updatedAt }) {
+function saveScheduleFeed({
+  schedule,
+  updatedAt,
+  emergency,
+  attention,
+  source,
+  sourceUpdatedAt,
+}) {
   const kyivToday = new Date().toLocaleDateString("en-CA", {
     timeZone: "Europe/Kyiv",
   })
@@ -154,12 +213,15 @@ function saveScheduleFeed({ schedule, updatedAt }) {
     .toISOString()
     .slice(0, 10)
   const feed = {
-    source: "DTEK KREM",
+    source: source ?? "DTEK KREM",
     region: REGION,
     group: GROUP,
     updatedAt: updatedAt ?? null,
     fetchedAt: getCurrentTime(),
     fetchedAtIso: new Date().toISOString(),
+    sourceUpdatedAt: sourceUpdatedAt ?? updatedAt ?? null,
+    emergency: emergency === true,
+    attention: attention ?? null,
     available: schedule.length > 0,
     schedule: schedule.map(({ day, intervals }) => ({
       day,
@@ -334,7 +396,14 @@ async function deleteServiceMessages() {
 async function run() {
   const data = await loadShutdownsData()
   const schedule = generateSchedule(data)
-  saveScheduleFeed({ schedule, updatedAt: data.update })
+  saveScheduleFeed({
+    schedule,
+    updatedAt: data.update,
+    emergency: data.emergency,
+    attention: data.attention,
+    source: data.source,
+    sourceUpdatedAt: data.sourceUpdatedAt,
+  })
 
   if (!TELEGRAM_ENABLED) {
     console.log("ℹ️ Telegram schedule messages are disabled.")
